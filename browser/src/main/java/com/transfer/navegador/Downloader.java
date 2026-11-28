@@ -38,9 +38,8 @@ final class Downloader {
     static void start(final Activity act, final String url, final String userAgent,
                       final String disposition, final String mime) {
         final Context ctx = act.getApplicationContext();
-        if (url.startsWith("blob:")) {
-            Toast.makeText(ctx, "Esta pagina genera el archivo de una forma que no se puede descargar aqui.",
-                    Toast.LENGTH_LONG).show();
+        if (url.startsWith("blob:")) { // solo existe dentro de la pagina que lo creo
+            Toast.makeText(ctx, "Este archivo lo creo la pagina: vuelve a pedirlo desde la pagina.", Toast.LENGTH_LONG).show();
             return;
         }
         final String name = fileName(url, disposition, mime);
@@ -247,5 +246,91 @@ final class Downloader {
             nm.notify(100 + it.id, b.build());
         } catch (Exception ignored) {
         }
+    }
+
+    // ------------------------------------------------ archivos que manda la pagina por partes (blob:)
+
+    private static final class Stream {
+        final Target t;
+        final DownloadCenter.Item it;
+        long lastShown;
+        Stream(Target t, DownloadCenter.Item it) { this.t = t; this.it = it; }
+    }
+
+    private static final java.util.Map<Integer, Stream> streams = new java.util.concurrent.ConcurrentHashMap<>();
+
+    static int beginStream(final Activity act, String name, String mime, long size) {
+        final Context ctx = act.getApplicationContext();
+        String type = mime == null ? "" : mime.split(";")[0].trim();
+        if (name == null || name.trim().isEmpty() || name.startsWith("blob")) {
+            String ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(type);
+            if (ext == null && type.equals("video/webm")) ext = "webm";
+            name = "descarga" + (ext == null ? "" : "." + ext);
+        }
+        name = name.replaceAll("[\\\\/:*?\"<>|]", "_");
+        try {
+            Target t = open(ctx, name, type);
+            DownloadCenter.Item it = DownloadCenter.add(name, "blob:", type);
+            it.total = size;
+            streams.put(it.id, new Stream(t, it));
+            final String shown = name;
+            act.runOnUiThread(() -> Toast.makeText(ctx, "Guardando " + shown, Toast.LENGTH_SHORT).show());
+            notify(ctx, (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE), it);
+            return it.id;
+        } catch (Exception e) {
+            act.runOnUiThread(() -> Toast.makeText(ctx, "No se pudo guardar el archivo: " + e.getMessage(), Toast.LENGTH_LONG).show());
+            return -1;
+        }
+    }
+
+    static void chunkStream(Context ctx, int id, String base64) {
+        Stream s = streams.get(id);
+        if (s == null) return;
+        if (s.it.cancel) { endStream(ctx, id, false); return; }
+        try {
+            byte[] b = Base64.decode(base64, Base64.DEFAULT);
+            s.t.out.write(b);
+            s.it.done += b.length;
+            long now = System.currentTimeMillis();
+            if (now - s.lastShown > 500) {
+                s.lastShown = now;
+                notify(ctx.getApplicationContext(), (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE), s.it);
+                DownloadCenter.changed();
+            }
+        } catch (Exception e) {
+            s.it.error = e.getMessage() == null ? e.toString() : e.getMessage();
+            closeStream(ctx, s, false);
+        }
+    }
+
+    static void endStream(Context ctx, int id, boolean ok) {
+        Stream s = streams.get(id);
+        if (s != null) closeStream(ctx, s, ok && !s.it.cancel);
+    }
+
+    private static void closeStream(Context ctx, Stream s, boolean ok) {
+        streams.remove(s.it.id);
+        DownloadCenter.Item it = s.it;
+        try { s.t.out.close(); } catch (Exception ignored) {}
+        if (ok) {
+            try {
+                s.t.finish();
+                it.uri = s.t.uri;
+                it.file = s.t.resolveFile();
+                it.total = it.done;
+                it.state = DownloadCenter.DONE;
+            } catch (Exception e) {
+                it.error = e.toString();
+                it.state = DownloadCenter.ERROR;
+            }
+        } else {
+            s.t.abort();
+            if (it.cancel) it.state = DownloadCenter.CANCELLED;
+            else { it.state = DownloadCenter.ERROR; if (it.error.isEmpty()) it.error = "la pagina no termino de mandar el archivo"; }
+        }
+        it.speed = 0;
+        Context app = ctx.getApplicationContext();
+        notify(app, (NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE), it);
+        DownloadCenter.finished(it);
     }
 }

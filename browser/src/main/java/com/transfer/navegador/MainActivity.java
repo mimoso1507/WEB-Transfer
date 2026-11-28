@@ -30,6 +30,7 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.webkit.ConsoleMessage;
+import android.webkit.PermissionRequest;
 import android.webkit.SslErrorHandler;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -66,7 +67,9 @@ public class MainActivity extends Activity {
     private static final String ERROR_TITLE = "No se pudo abrir";
     private static final String DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
             + "Chrome/124.0.0.0 Safari/537.36";
-    private static final int PICK_FILES = 1, ASK_STORAGE = 2;
+    private static final int PICK_FILES = 1, ASK_STORAGE = 2, ASK_MEDIA = 7;
+    /** Pedido de camara/microfono de una pagina, esperando el permiso de Android. */
+    private PermissionRequest pendingMedia;
 
     /** Una pestana: su propio WebView y su estado. */
     private final class Tab {
@@ -398,6 +401,10 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(true);
         s.setTextZoom(prefs.getInt("zoom", 100));
+        if (Build.VERSION.SDK_INT >= 23) s.setOffscreenPreRaster(true); // animaciones y canvas mas fluidos
+        if (Build.VERSION.SDK_INT >= 26) s.setSafeBrowsingEnabled(false); // no consulta internet por cada IP local
+        // Archivos que la pagina crea en memoria (blob:, por ejemplo un video grabado) se guardan con esto.
+        w.addJavascriptInterface(new BlobBridge(this), "NavDescarga");
         if (defaultUa == null) defaultUa = s.getUserAgentString() + " NavegadorLocal/1.0";
         s.setUserAgentString(defaultUa);
         android.webkit.CookieManager.getInstance().setAcceptCookie(true);
@@ -424,15 +431,7 @@ public class MainActivity extends Activity {
                     if (!ERROR_TITLE.equals(view.getTitle())) remember(url, view.getTitle());
                     rebuildTabs();
                     // Marca bien lo que esta seleccionado, para usar la pagina con el control remoto.
-                    view.evaluateJavascript("(function(){if(document.getElementById('__navfoco'))return;"
-                            + "var s=document.createElement('style');s.id='__navfoco';"
-                            + "s.textContent='a:focus,button:focus,input:focus,select:focus,textarea:focus,[tabindex]:focus,label:focus'"
-                            + "+'{outline:3px solid #1E5BD8 !important;outline-offset:2px}';"
-                            + "(document.head||document.documentElement).appendChild(s);"
-                            // Las zonas para soltar archivos suelen ser <label> o <div>: las hacemos seleccionables.
-                            + "document.querySelectorAll('label[for],[onclick]').forEach(function(e){if(!e.hasAttribute('tabindex'))e.tabIndex=0;});"
-                            + "document.addEventListener('keydown',function(e){var t=e.target;if((e.key==='Enter'||e.keyCode===23)&&t&&t.tabIndex>=0&&!/^(A|BUTTON|INPUT|SELECT|TEXTAREA)$/.test(t.tagName)){t.click();}},true);"
-                            + "})()", null);
+                    view.evaluateJavascript(PAGE_HELPERS, null);
                 }
             }
 
@@ -509,6 +508,16 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public void onPermissionRequest(final PermissionRequest request) {
+                ui.post(() -> askMediaPermission(request));
+            }
+
+            @Override
+            public void onPermissionRequestCanceled(PermissionRequest request) {
+                if (pendingMedia == request) pendingMedia = null;
+            }
+
+            @Override
             public void onShowCustomView(View view, CustomViewCallback callback) {
                 enterFullscreen(view, callback);
             }
@@ -519,7 +528,16 @@ public class MainActivity extends Activity {
             }
         });
 
-        w.setDownloadListener((url, userAgent, disposition, mime, length) -> download(url, userAgent, disposition, mime));
+        w.setDownloadListener((url, userAgent, disposition, mime, length) -> {
+            if (url.startsWith("blob:")) {
+                // El archivo vive dentro de la pagina: se lo pedimos a ella y lo manda por partes.
+                String name = disposition == null ? "" : Downloader.fileName(url, disposition, mime);
+                w.evaluateJavascript(PAGE_HELPERS + ";window.__navFromUrl&&window.__navFromUrl("
+                        + org.json.JSONObject.quote(url) + "," + org.json.JSONObject.quote(name) + ")", null);
+                return;
+            }
+            download(url, userAgent, disposition, mime);
+        });
 
         // Pulsacion larga (o OK mantenido) sobre un enlace o imagen: menu con opciones.
         w.setOnLongClickListener(v -> {
@@ -780,7 +798,7 @@ public class MainActivity extends Activity {
                 + "audio:t(function(){return window.AudioContext||window.webkitAudioContext}),"
                 + "modules:t(function(){return 'noModule' in document.createElement('script')}),"
                 + "fetch:t(function(){return window.fetch}),ro:t(function(){return window.ResizeObserver}),"
-                + "uuid:t(function(){return crypto.randomUUID}),title:document.title})})()";
+                + "uuid:t(function(){return crypto.randomUUID}),rec:t(function(){return window.MediaRecorder&&document.createElement('canvas').captureStream}),es:t(function(){return window.EventSource}),title:document.title})})()";
         web.evaluateJavascript(check, value -> {
             StringBuilder sb = new StringBuilder();
             sb.append("JavaScript de la app: ").append(prefs.getBoolean("js", true) ? "ACTIVADO" : "DESACTIVADO").append("\n");
@@ -800,6 +818,8 @@ public class MainActivity extends Activity {
                 sb.append("Modulos ES: ").append(o.optBoolean("modules") ? "si" : "NO").append("\n");
                 sb.append("fetch / ResizeObserver: ").append(o.optBoolean("fetch") ? "si" : "NO").append(" / ")
                   .append(o.optBoolean("ro") ? "si" : "NO").append("\n");
+                sb.append("Grabar video (MediaRecorder): ").append(o.optBoolean("rec") ? "si" : "NO").append("\n");
+                sb.append("Datos en vivo (EventSource): ").append(o.optBoolean("es") ? "si" : "NO").append("\n");
                 if (ver > 0 && ver < 90)
                     sb.append("\n\u26A0 El WebView de este equipo es viejo (Chrome ").append(ver)
                       .append("). Muchas paginas modernas no funcionan. Actualiza \"Android System WebView\" o Chrome desde la tienda.\n");
@@ -1499,6 +1519,94 @@ public class MainActivity extends Activity {
         fileCallback = null;
     }
 
+    // ---------------------------------------------------------------- camara, microfono y otros permisos
+
+    /** Una pagina pide camara, microfono o video protegido: preguntamos y luego damos lo que Android permita. */
+    private void askMediaPermission(final PermissionRequest r) {
+        boolean cam = false, mic = false;
+        for (String res : r.getResources()) {
+            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res)) cam = true;
+            if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)) mic = true;
+        }
+        if (!cam && !mic) { grantMedia(r); return; } // video protegido o MIDI: sin preguntar
+        String what = cam && mic ? "la camara y el microfono" : cam ? "la camara" : "el microfono";
+        final boolean needCam = cam, needMic = mic;
+        new AlertDialog.Builder(this).setTitle("Permiso")
+                .setMessage(r.getOrigin().getHost() + " quiere usar " + what + ".")
+                .setPositiveButton("Permitir", (d, x) -> {
+                    List<String> ask = new ArrayList<>();
+                    if (Build.VERSION.SDK_INT >= 23) {
+                        if (needCam && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
+                            ask.add(Manifest.permission.CAMERA);
+                        if (needMic && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
+                            ask.add(Manifest.permission.RECORD_AUDIO);
+                    }
+                    if (ask.isEmpty()) { grantMedia(r); return; }
+                    pendingMedia = r;
+                    requestPermissions(ask.toArray(new String[0]), ASK_MEDIA);
+                })
+                .setNegativeButton("No", (d, x) -> r.deny())
+                .setOnCancelListener(d -> r.deny()).show();
+    }
+
+    private void grantMedia(PermissionRequest r) {
+        List<String> ok = new ArrayList<>();
+        for (String res : r.getResources()) {
+            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res)) {
+                if (Build.VERSION.SDK_INT < 23 || checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) ok.add(res);
+            } else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)) {
+                if (Build.VERSION.SDK_INT < 23 || checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) ok.add(res);
+            } else {
+                ok.add(res);
+            }
+        }
+        try {
+            if (ok.isEmpty()) r.deny(); else r.grant(ok.toArray(new String[0]));
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * Ayudas que se agregan a cada pagina (escrito en JavaScript viejo, para WebView antiguos):
+     * marca en azul lo seleccionado con el control, hace seleccionables las zonas clicables y
+     * guarda los archivos que la pagina crea en memoria (blob:, por ejemplo "Grabar video").
+     */
+    static final String PAGE_HELPERS = "(function(){"
+            + "if(!document.getElementById('__navfoco')){"
+            + "var s=document.createElement('style');s.id='__navfoco';"
+            + "s.textContent='a:focus,button:focus,input:focus,select:focus,textarea:focus,[tabindex]:focus,label:focus'"
+            + "+'{outline:3px solid #1E5BD8 !important;outline-offset:2px}';"
+            + "(document.head||document.documentElement).appendChild(s);"
+            + "var l=document.querySelectorAll('label[for],[onclick]');"
+            + "for(var i=0;i<l.length;i++){if(!l[i].hasAttribute('tabindex'))l[i].tabIndex=0;}"
+            // OK del control sobre algo clicable que no es boton: solo si la pagina no lo maneja ella misma.
+            + "document.addEventListener('keydown',function(e){var t=e.target;if(e.defaultPrevented)return;"
+            + "if((e.key==='Enter'||e.keyCode===13||e.keyCode===23)&&t&&t.tabIndex>=0&&t!==document.body"
+            + "&&!/^(A|BUTTON|INPUT|SELECT|TEXTAREA|SUMMARY)$/.test(t.tagName)&&!t.isContentEditable){e.preventDefault();t.click();}},false);"
+            + "}"
+            + "if(window.__navDl||!window.NavDescarga)return;window.__navDl=1;"
+            + "var B=window.NavDescarga,keep={};"
+            + "function send(b,name){var id=B.begin(name||'',b.type||'',b.size);if(id<0)return;"
+            + "var CH=786432,pos=0;function next(){if(pos>=b.size){B.end(id,true);return;}"
+            + "var r=new FileReader();r.onload=function(){var x=r.result;B.chunk(id,x.substring(x.indexOf(',')+1));pos+=CH;setTimeout(next,0);};"
+            + "r.onerror=function(){B.end(id,false);};r.readAsDataURL(b.slice(pos,Math.min(pos+CH,b.size)));}next();}"
+            + "function fromUrl(u,name){if(keep[u]){send(keep[u],name);return;}"
+            + "try{var x=new XMLHttpRequest();x.open('GET',u,true);x.responseType='blob';"
+            + "x.onload=function(){send(x.response,name);};x.onerror=function(){B.fail();};x.send();}catch(e){B.fail();}}"
+            + "window.__navFromUrl=fromUrl;"
+            // Guardamos los blob que crea la pagina, por si los borra justo despues de pedir la descarga.
+            + "try{var cu=URL.createObjectURL,ru=URL.revokeObjectURL;"
+            + "URL.createObjectURL=function(o){var u=cu.apply(URL,arguments);if(window.Blob&&o instanceof Blob)keep[u]=o;return u;};"
+            + "URL.revokeObjectURL=function(u){setTimeout(function(){delete keep[u];},120000);return ru.apply(URL,arguments);};}catch(e){}"
+            + "function grab(a){var h=a.href||'';if(h.indexOf('blob:')===0||(h.indexOf('data:')===0&&a.hasAttribute('download'))){"
+            + "fromUrl(h,a.getAttribute('download')||'');return true;}return false;}"
+            + "document.addEventListener('click',function(e){var a=e.target;while(a&&a.tagName!=='A')a=a.parentNode;"
+            + "if(a&&a.href&&grab(a)){e.preventDefault();e.stopPropagation();}},true);"
+            // Enlaces que la pagina crea y "toca" sin ponerlos en la pagina.
+            + "var oc=HTMLAnchorElement.prototype.click;HTMLAnchorElement.prototype.click=function(){"
+            + "if(!document.documentElement.contains(this)&&grab(this))return;return oc.apply(this,arguments);};"
+            + "})()";
+
     // ---------------------------------------------------------------- descargas (inicio)
 
     private void download(final String url, final String ua, final String disposition, final String mime) {
@@ -1536,6 +1644,12 @@ public class MainActivity extends Activity {
 
     @Override
     public void onRequestPermissionsResult(int request, String[] perms, int[] results) {
+        if (request == ASK_MEDIA && pendingMedia != null) {
+            PermissionRequest r = pendingMedia;
+            pendingMedia = null;
+            grantMedia(r);
+            return;
+        }
         if (request == ASK_STORAGE && pendingDownload != null) {
             String[] p = pendingDownload;
             pendingDownload = null;
