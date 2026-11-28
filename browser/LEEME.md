@@ -55,10 +55,17 @@ El **navegador** está pensado para abrir apps de tu Wi-Fi como **Transfer**. De
 - En el navegador, al abrir un enlace de video aparece la opción Reproducir o Descargar.
 - Control remoto: OK muestra los controles, izquierda/derecha adelanta o atrasa.
 
+## JavaScript
+
+Está **activado** por defecto. En Menú (⋮) hay un interruptor para desactivarlo o volver a activarlo
+(Transfer y la mayoría de las páginas necesitan JavaScript).
+
 ## Accesos directos
 
-En el navegador, Menú (⋮) > Crear acceso directo crea un acceso a la página actual que se abre
-siempre con este navegador. También queda en **Inicio > Mis apps web**. En teléfonos y tablets aparece como una app más. Algunos
+Tú eliges las páginas: Menú (⋮) > **Nuevo acceso directo** (escribes nombre y dirección) o
+**Acceso directo a esta página**. En el Inicio del navegador, **Mis accesos directos** permite agregar,
+**editar** y **quitar**. También aparecen en la pantalla principal de la app, y se abren siempre con este
+navegador. En teléfonos se pueden **fijar en el menú de apps** (botón "Guardar y fijar en el menú de apps"). En teléfonos y tablets aparece como una app más. Algunos
 lanzadores de Android TV no permiten accesos directos nuevos; ahí usa favoritos (★).
 
 ## Código

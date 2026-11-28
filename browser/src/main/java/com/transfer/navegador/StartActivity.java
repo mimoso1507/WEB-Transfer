@@ -54,6 +54,7 @@ public class StartActivity extends Activity {
             clp.setMargins(dp(10), dp(10), dp(10), dp(10));
             row.addView(v, clp);
         }
+        addShortcuts(page);
         TextView ver = new TextView(this);
         try {
             android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
@@ -69,6 +70,69 @@ public class StartActivity extends Activity {
         page.addView(ver, vlp);
         setContentView(page);
         web.requestFocus();
+    }
+
+    /** Fila con los accesos directos guardados: se abren directo en el navegador (sirve en TV y en moviles). */
+    private void addShortcuts(LinearLayout page) {
+        String raw = getSharedPreferences("navegador", MODE_PRIVATE).getString("accesos", "");
+        java.util.List<String[]> list = new java.util.ArrayList<>();
+        for (String line : raw.split("\n")) {
+            if (line.isEmpty()) continue;
+            int t = line.indexOf('\t');
+            list.add(t < 0 ? new String[]{line, ""} : new String[]{line.substring(0, t), line.substring(t + 1)});
+        }
+        if (list.isEmpty()) return;
+        TextView label = new TextView(this);
+        label.setText("Mis accesos directos");
+        label.setTextSize(18);
+        label.setTypeface(Typeface.DEFAULT_BOLD);
+        label.setTextColor(Color.parseColor("#3b4660"));
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        llp.topMargin = dp(16);
+        page.addView(label, llp);
+        android.widget.HorizontalScrollView scroll = new android.widget.HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        for (final String[] f : list) {
+            String name = f[1].isEmpty() ? f[0] : f[1];
+            LinearLayout tile = new LinearLayout(this);
+            tile.setOrientation(LinearLayout.VERTICAL);
+            tile.setGravity(Gravity.CENTER);
+            tile.setBackgroundResource(R.drawable.card_bg);
+            tile.setFocusable(true);
+            tile.setClickable(true);
+            tile.setPadding(dp(12), dp(10), dp(12), dp(10));
+            TextView ic = new TextView(this);
+            ic.setText(name.substring(0, 1).toUpperCase());
+            ic.setTextSize(26);
+            ic.setTypeface(Typeface.DEFAULT_BOLD);
+            ic.setTextColor(Color.WHITE);
+            ic.setGravity(Gravity.CENTER);
+            ic.setBackgroundColor(Color.parseColor("#1E5BD8"));
+            tile.addView(ic, new LinearLayout.LayoutParams(dp(48), dp(48)));
+            TextView n = new TextView(this);
+            n.setText(name);
+            n.setTextSize(14);
+            n.setMaxLines(2);
+            n.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            n.setGravity(Gravity.CENTER);
+            n.setTextColor(Color.parseColor("#1b2333"));
+            tile.addView(n, new LinearLayout.LayoutParams(dp(110), ViewGroup.LayoutParams.WRAP_CONTENT));
+            tile.setOnClickListener(v -> startActivity(new Intent(this, MainActivity.class)
+                    .setAction(Intent.ACTION_VIEW).setData(android.net.Uri.parse(f[0]))));
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tlp.setMargins(dp(6), dp(6), dp(6), dp(6));
+            row.addView(tile, tlp);
+        }
+        scroll.addView(row);
+        page.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    @Override
+    protected void onRestart() {
+        super.onRestart();
+        recreate(); // vuelve a leer los accesos directos si se cambiaron en el navegador
     }
 
     private View card(String icon, String name, String what, final Class<?> target) {

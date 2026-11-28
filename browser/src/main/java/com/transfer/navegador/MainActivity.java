@@ -380,7 +380,7 @@ public class MainActivity extends Activity {
     @SuppressWarnings({"SetJavaScriptEnabled", "deprecation"})
     private void configureWeb(final WebView w, final Tab tab) {
         WebSettings s = w.getSettings();
-        s.setJavaScriptEnabled(true);
+        s.setJavaScriptEnabled(prefs.getBoolean("js", true));
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
         s.setMediaPlaybackRequiresUserGesture(false);
@@ -710,9 +710,12 @@ public class MainActivity extends Activity {
             try { startActivity(Intent.createChooser(new Intent(Intent.ACTION_VIEW, Uri.parse(web.getUrl())), "Abrir con")); }
             catch (Exception e) { toast("Ninguna app puede abrirlo."); }
         });
-        labels.add("📌  Crear acceso directo a esta página"); runs.add(this::createShortcut);
+        labels.add("📌  Acceso directo a esta página"); runs.add(this::createShortcut);
+        labels.add("\uFF0B  Nuevo acceso directo (escribir la dirección)"); runs.add(() -> shortcutDialog(null, "", ""));
         labels.add("Texto de las páginas: " + prefs.getInt("zoom", 100) + "%  (cambiar)"); runs.add(this::zoomDialog);
         labels.add(barsHidden ? "Mostrar las barras" : "Pantalla completa (ocultar barras)"); runs.add(this::toggleBars);
+        labels.add(prefs.getBoolean("js", true) ? "JavaScript: ACTIVADO  (tocar para desactivar)" : "JavaScript: DESACTIVADO  (tocar para activar)");
+        runs.add(this::toggleJavaScript);
         labels.add("Borrar datos de navegación"); runs.add(this::clearDataDialog);
         labels.add("Abrir Archivos"); runs.add(() -> startActivity(new Intent(this, FilesActivity.class)));
         new AlertDialog.Builder(this).setTitle("Menu")
@@ -731,6 +734,15 @@ public class MainActivity extends Activity {
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
         toast(current.desktop ? "Sitio de escritorio activado" : "Sitio para móvil");
+        if (!isHome()) web.reload();
+    }
+
+    @SuppressWarnings("SetJavaScriptEnabled")
+    private void toggleJavaScript() {
+        boolean on = !prefs.getBoolean("js", true);
+        prefs.edit().putBoolean("js", on).apply();
+        for (Tab t : tabs) t.web.getSettings().setJavaScriptEnabled(on);
+        toast(on ? "JavaScript activado" : "JavaScript desactivado (algunas paginas, como Transfer, no funcionan sin el)");
         if (!isHome()) web.reload();
     }
 
@@ -893,14 +905,17 @@ public class MainActivity extends Activity {
          .append("<a class='small' href='nav://historial'>Historial</a></p>");
 
         List<String[]> apps = load("accesos");
+        h.append("<h2>Mis accesos directos</h2><p><a class='small main' href='nav://nuevo-acceso'>\uFF0B Agregar acceso directo</a></p>");
+        if (apps.isEmpty()) h.append("<p>Aqui apareceran las paginas que agregues, para abrirlas con un solo clic.</p>");
         if (!apps.isEmpty()) {
-            h.append("<h2>Mis apps web</h2><div class='grid'>");
+            h.append("<div class='grid'>");
             for (String[] f : apps) {
                 String name = f[1].isEmpty() ? f[0] : f[1];
                 h.append("<div class='row'><a class='card app' href='").append(esc(f[0])).append("'><div class='ic'>")
                  .append(esc(name.substring(0, 1).toUpperCase())).append("</div><div class='t'>").append(esc(name))
-                 .append("</div></a><a class='small' style='margin:0;display:flex;align-items:center' href='nav://quitar-acceso?u=")
-                 .append(esc(q(f[0]))).append("'>Quitar</a></div>");
+                 .append("</div></a><div style='display:flex;flex-direction:column;gap:6px'>")
+                 .append("<a class='small' style='margin:0' href='nav://editar-acceso?u=").append(esc(q(f[0]))).append("'>Editar</a>")
+                 .append("<a class='small' style='margin:0' href='nav://quitar-acceso?u=").append(esc(q(f[0]))).append("'>Quitar</a></div></div>");
             }
             h.append("</div>");
         }
@@ -1137,6 +1152,8 @@ public class MainActivity extends Activity {
                 removeEntry("favoritos", u.getQueryParameter("u"));
                 showHome();
                 break;
+            case "nuevo-acceso": shortcutDialog(null, "", ""); break;
+            case "editar-acceso": editShortcut(u.getQueryParameter("u")); break;
             case "quitar-acceso":
                 removeEntry("accesos", u.getQueryParameter("u"));
                 showHome();
@@ -1233,14 +1250,14 @@ public class MainActivity extends Activity {
     // ---------------------------------------------------------------- accesos directos
 
     /** Icono del acceso directo: el de la pagina si lo hay, o una letra sobre fondo azul. */
-    private Bitmap shortcutIcon(String title) {
+    private Bitmap shortcutIcon(String title, String url) {
         int size = 192;
         Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         android.graphics.Canvas c = new android.graphics.Canvas(bmp);
         android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
         p.setColor(Color.parseColor("#1E5BD8"));
         c.drawRoundRect(new android.graphics.RectF(0, 0, size, size), 40, 40, p);
-        Bitmap icon = current.icon;
+        Bitmap icon = web.getUrl() != null && display(web.getUrl()).equals(url) ? current.icon : null;
         if (icon != null) {
             p.setColor(Color.WHITE);
             c.drawRoundRect(new android.graphics.RectF(16, 16, size - 16, size - 16), 28, 28, p);
@@ -1256,63 +1273,103 @@ public class MainActivity extends Activity {
         return bmp;
     }
 
-    /**
-     * Crea un acceso directo a la pagina actual. Siempre abre este navegador (la intencion apunta a
-     * esta app, no a "el navegador predeterminado"), y se guarda tambien en "Mis apps web" del inicio.
-     */
-    @SuppressWarnings("deprecation")
+    /** Acceso directo a la pagina que se esta viendo. */
     private void createShortcut() {
-        if (isHome()) { toast("Abre una pagina para crear su acceso directo."); return; }
-        final String url = display(web.getUrl());
+        if (isHome()) { shortcutDialog(null, "", ""); return; }
         String t = web.getTitle();
-        final EditText input = new EditText(this);
-        input.setSingleLine(true);
-        input.setText(t == null || t.isEmpty() ? Uri.parse(url).getHost() : t);
-        input.setSelectAllOnFocus(true);
+        String url = display(web.getUrl());
+        shortcutDialog(null, t == null || t.isEmpty() ? Uri.parse(url).getHost() : t, url);
+    }
+
+    /**
+     * Agregar o editar un acceso directo (nombre + direccion cualquiera). Queda en "Mis accesos" del inicio
+     * del navegador y de la pantalla principal de la app, y opcionalmente se fija en el menu de apps del equipo.
+     * Siempre abre este navegador (la intencion apunta a esta app).
+     */
+    private void shortcutDialog(final String oldUrl, String name, String url) {
+        final EditText nameIn = new EditText(this);
+        nameIn.setSingleLine(true);
+        nameIn.setHint("Nombre (por ejemplo: Mi pagina)");
+        nameIn.setText(name);
+        nameIn.setTextSize(18);
+        final EditText urlIn = new EditText(this);
+        urlIn.setSingleLine(true);
+        urlIn.setHint("Direccion (por ejemplo: https://ejemplo.com)");
+        urlIn.setText(url);
+        urlIn.setTextSize(18);
+        urlIn.setInputType(android.text.InputType.TYPE_TEXT_VARIATION_URI | android.text.InputType.TYPE_CLASS_TEXT);
         LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
         wrap.setPadding(dp(20), dp(8), dp(20), 0);
-        wrap.addView(input, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        new AlertDialog.Builder(this)
-                .setTitle("Crear acceso directo")
-                .setMessage("Nombre que tendra. Se abrira siempre con este navegador.")
+        wrap.addView(nameIn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        wrap.addView(urlIn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle(oldUrl == null ? "Nuevo acceso directo" : "Editar acceso directo")
                 .setView(wrap)
-                .setPositiveButton("Crear", (d, w) -> {
-                    String name = input.getText().toString().trim();
-                    if (name.isEmpty()) name = "Pagina";
-                    // Tambien queda en el inicio del navegador (sirve en TV, donde el menu de apps no acepta accesos nuevos).
-                    List<String[]> apps = load("accesos");
-                    for (int i = apps.size() - 1; i >= 0; i--) if (apps.get(i)[0].equals(url)) apps.remove(i);
-                    apps.add(new String[]{url, name});
-                    save("accesos", apps);
-                    Intent open = new Intent(this, MainActivity.class) // explicita: solo esta app
-                            .setAction(Intent.ACTION_VIEW).setData(Uri.parse(url))
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                    Bitmap icon = shortcutIcon(name);
-                    try {
-                        if (Build.VERSION.SDK_INT >= 26) {
-                            android.content.pm.ShortcutManager sm = getSystemService(android.content.pm.ShortcutManager.class);
-                            if (sm != null && sm.isRequestPinShortcutSupported()) {
-                                android.content.pm.ShortcutInfo info = new android.content.pm.ShortcutInfo.Builder(this, "web-" + url.hashCode())
-                                        .setShortLabel(name).setLongLabel(name)
-                                        .setIcon(android.graphics.drawable.Icon.createWithBitmap(icon))
-                                        .setIntent(open).build();
-                                sm.requestPinShortcut(info, null);
-                                toast("Confirma el acceso directo en la ventana que aparece. Tambien esta en Inicio > Mis apps web.");
-                                return;
-                            }
-                        }
-                        Intent add = new Intent("com.android.launcher.action.INSTALL_SHORTCUT")
-                                .putExtra(Intent.EXTRA_SHORTCUT_INTENT, open)
-                                .putExtra(Intent.EXTRA_SHORTCUT_NAME, name)
-                                .putExtra(Intent.EXTRA_SHORTCUT_ICON, icon);
-                        sendBroadcast(add);
-                        toast("Acceso directo enviado. Tambien esta en Inicio > Mis apps web.");
-                    } catch (Exception e) {
-                        toast("Este equipo no permite accesos directos en el menu de apps. Lo guarde en Inicio > Mis apps web.");
-                    }
-                })
-                .setNegativeButton("Cancelar", null)
-                .show();
+                .setPositiveButton("Guardar", (d, w) -> saveShortcut(oldUrl, nameIn.getText().toString(), urlIn.getText().toString(), false))
+                .setNegativeButton("Cancelar", null);
+        if (Build.VERSION.SDK_INT >= 26) {
+            b.setNeutralButton("Guardar y fijar en el menu de apps",
+                    (d, w) -> saveShortcut(oldUrl, nameIn.getText().toString(), urlIn.getText().toString(), true));
+        }
+        b.show();
+        nameIn.requestFocus();
+    }
+
+    private void saveShortcut(String oldUrl, String rawName, String rawUrl, boolean pin) {
+        String text = rawUrl.trim();
+        if (text.isEmpty()) { toast("Escribe la direccion de la pagina."); return; }
+        String url = toUrl(text);
+        if (!url.startsWith("http://") && !url.startsWith("https://")) { toast("La direccion debe empezar con http:// o https://"); return; }
+        String name = rawName.trim();
+        if (name.isEmpty()) name = Uri.parse(url).getHost() == null ? "Pagina" : Uri.parse(url).getHost();
+        List<String[]> apps = load("accesos");
+        int at = -1;
+        for (int i = apps.size() - 1; i >= 0; i--) {
+            String u = apps.get(i)[0];
+            if (u.equals(url) || (oldUrl != null && u.equals(oldUrl))) { at = i; apps.remove(i); }
+        }
+        apps.add(at >= 0 && at <= apps.size() ? at : apps.size(), new String[]{url, name});
+        save("accesos", apps);
+        toast("Acceso directo guardado");
+        if (pin) pinShortcut(url, name);
+        if (current.page.equals("inicio")) showHome();
+    }
+
+    private void editShortcut(String url) {
+        for (String[] f : load("accesos")) {
+            if (f[0].equals(url)) { shortcutDialog(url, f[1], f[0]); return; }
+        }
+    }
+
+    /** Fija el acceso directo en el menu de apps / pantalla de inicio del equipo (telefonos y tablets). */
+    @SuppressWarnings("deprecation")
+    private void pinShortcut(String url, String name) {
+        Intent open = new Intent(this, MainActivity.class) // explicita: solo esta app
+                .setAction(Intent.ACTION_VIEW).setData(Uri.parse(url))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        Bitmap icon = shortcutIcon(name, url);
+        try {
+            if (Build.VERSION.SDK_INT >= 26) {
+                android.content.pm.ShortcutManager sm = getSystemService(android.content.pm.ShortcutManager.class);
+                if (sm != null && sm.isRequestPinShortcutSupported()) {
+                    android.content.pm.ShortcutInfo info = new android.content.pm.ShortcutInfo.Builder(this, "web-" + url.hashCode())
+                            .setShortLabel(name).setLongLabel(name)
+                            .setIcon(android.graphics.drawable.Icon.createWithBitmap(icon))
+                            .setIntent(open).build();
+                    sm.requestPinShortcut(info, null);
+                    toast("Confirma el acceso directo en la ventana que aparece.");
+                    return;
+                }
+            }
+            sendBroadcast(new Intent("com.android.launcher.action.INSTALL_SHORTCUT")
+                    .putExtra(Intent.EXTRA_SHORTCUT_INTENT, open)
+                    .putExtra(Intent.EXTRA_SHORTCUT_NAME, name)
+                    .putExtra(Intent.EXTRA_SHORTCUT_ICON, icon));
+            toast("Acceso directo enviado a la pantalla de inicio.");
+        } catch (Exception e) {
+            toast("Este equipo no deja fijar accesos en el menu de apps (es normal en Android TV). Queda en Mis accesos.");
+        }
     }
 
     // ---------------------------------------------------------------- subir archivos
