@@ -60,6 +60,12 @@ El **navegador** está pensado para abrir apps de tu Wi-Fi como **Transfer**. De
 Está **activado** por defecto. En Menú (⋮) hay un interruptor para desactivarlo o volver a activarlo
 (Transfer y la mayoría de las páginas necesitan JavaScript).
 
+## Si una página no carga bien
+
+Menú (⋮) > **Diagnóstico de la página**: muestra la versión del WebView (el motor de Android que dibuja las
+páginas), qué funciones modernas tiene y los errores de JavaScript de la página. Si el WebView es viejo,
+actualiza "Android System WebView" o Chrome desde la tienda de apps.
+
 ## Accesos directos
 
 Tú eliges las páginas: Menú (⋮) > **Nuevo acceso directo** (escribes nombre y dirección) o

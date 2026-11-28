@@ -29,6 +29,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
+import android.webkit.ConsoleMessage;
 import android.webkit.SslErrorHandler;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -95,6 +96,8 @@ public class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private String defaultUa;
     private boolean barsHidden;
+    /** Ultimos errores de JavaScript de la pagina (para el diagnostico). */
+    private final List<String> consoleLog = Collections.synchronizedList(new ArrayList<String>());
 
     /** Nombres .local ya resueltos: nombre -> IP, e IP:puerto -> nombre para mostrarlo. */
     private final Map<String, String> nameToIp = new HashMap<>();
@@ -409,6 +412,7 @@ public class MainActivity extends Activity {
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 tab.icon = favicon;
+                if (view == web) consoleLog.clear();
                 if (view == web) showAddress(url);
             }
 
@@ -456,6 +460,18 @@ public class MainActivity extends Activity {
             @Override
             public void onReceivedIcon(WebView view, Bitmap icon) {
                 tab.icon = icon;
+            }
+
+            @Override
+            public boolean onConsoleMessage(ConsoleMessage m) {
+                if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR || m.messageLevel() == ConsoleMessage.MessageLevel.WARNING) {
+                    String src = m.sourceId() == null ? "" : m.sourceId();
+                    int slash = src.lastIndexOf('/');
+                    consoleLog.add((m.messageLevel() == ConsoleMessage.MessageLevel.ERROR ? "ERROR: " : "Aviso: ") + m.message()
+                            + (src.isEmpty() ? "" : "  (" + src.substring(slash + 1) + ":" + m.lineNumber() + ")"));
+                    while (consoleLog.size() > 40) consoleLog.remove(0);
+                }
+                return true;
             }
 
             @Override
@@ -716,6 +732,7 @@ public class MainActivity extends Activity {
         labels.add(barsHidden ? "Mostrar las barras" : "Pantalla completa (ocultar barras)"); runs.add(this::toggleBars);
         labels.add(prefs.getBoolean("js", true) ? "JavaScript: ACTIVADO  (tocar para desactivar)" : "JavaScript: DESACTIVADO  (tocar para activar)");
         runs.add(this::toggleJavaScript);
+        labels.add("Diagnóstico de la página (errores y versión del WebView)"); runs.add(this::diagnostics);
         labels.add("Borrar datos de navegación"); runs.add(this::clearDataDialog);
         labels.add("Abrir Archivos"); runs.add(() -> startActivity(new Intent(this, FilesActivity.class)));
         new AlertDialog.Builder(this).setTitle("Menu")
@@ -744,6 +761,60 @@ public class MainActivity extends Activity {
         for (Tab t : tabs) t.web.getSettings().setJavaScriptEnabled(on);
         toast(on ? "JavaScript activado" : "JavaScript desactivado (algunas paginas, como Transfer, no funcionan sin el)");
         if (!isHome()) web.reload();
+    }
+
+    /** Muestra por que una pagina puede no funcionar: version del WebView, funciones disponibles y errores de JavaScript. */
+    private void diagnostics() {
+        String wv = "desconocida";
+        try {
+            if (Build.VERSION.SDK_INT >= 26) {
+                android.content.pm.PackageInfo pi = WebView.getCurrentWebViewPackage();
+                if (pi != null) wv = pi.packageName + " " + pi.versionName;
+            }
+        } catch (Exception ignored) {}
+        final String webview = wv;
+        String check = "(function(){function t(f){try{return !!f()}catch(e){return false}}"
+                + "return JSON.stringify({ua:navigator.userAgent,secure:window.isSecureContext===true,"
+                + "ls:t(function(){localStorage.setItem('__t','1');return true}),idb:t(function(){return window.indexedDB}),"
+                + "webgl:t(function(){var c=document.createElement('canvas');return c.getContext('webgl')||c.getContext('experimental-webgl')}),"
+                + "audio:t(function(){return window.AudioContext||window.webkitAudioContext}),"
+                + "modules:t(function(){return 'noModule' in document.createElement('script')}),"
+                + "fetch:t(function(){return window.fetch}),ro:t(function(){return window.ResizeObserver}),"
+                + "uuid:t(function(){return crypto.randomUUID}),title:document.title})})()";
+        web.evaluateJavascript(check, value -> {
+            StringBuilder sb = new StringBuilder();
+            sb.append("JavaScript de la app: ").append(prefs.getBoolean("js", true) ? "ACTIVADO" : "DESACTIVADO").append("\n");
+            sb.append("WebView: ").append(webview).append("\n");
+            try {
+                String json = value == null ? "" : new org.json.JSONTokener(value).nextValue().toString();
+                org.json.JSONObject o = new org.json.JSONObject(json);
+                String ua = o.optString("ua");
+                java.util.regex.Matcher m = java.util.regex.Pattern.compile("Chrome/(\\d+)").matcher(ua);
+                int ver = m.find() ? Integer.parseInt(m.group(1)) : 0;
+                sb.append("Motor: Chrome ").append(ver).append("\n\n");
+                sb.append("Contexto seguro (https o localhost): ").append(o.optBoolean("secure") ? "si" : "NO").append("\n");
+                sb.append("Almacenamiento local: ").append(o.optBoolean("ls") ? "si" : "NO").append("\n");
+                sb.append("IndexedDB: ").append(o.optBoolean("idb") ? "si" : "NO").append("\n");
+                sb.append("WebGL: ").append(o.optBoolean("webgl") ? "si" : "NO").append("\n");
+                sb.append("Audio: ").append(o.optBoolean("audio") ? "si" : "NO").append("\n");
+                sb.append("Modulos ES: ").append(o.optBoolean("modules") ? "si" : "NO").append("\n");
+                sb.append("fetch / ResizeObserver: ").append(o.optBoolean("fetch") ? "si" : "NO").append(" / ")
+                  .append(o.optBoolean("ro") ? "si" : "NO").append("\n");
+                if (ver > 0 && ver < 90)
+                    sb.append("\n\u26A0 El WebView de este equipo es viejo (Chrome ").append(ver)
+                      .append("). Muchas paginas modernas no funcionan. Actualiza \"Android System WebView\" o Chrome desde la tienda.\n");
+                if (!o.optBoolean("secure") && web.getUrl() != null && web.getUrl().startsWith("http://"))
+                    sb.append("\nNota: en una direccion http de la red local algunas funciones modernas del navegador (como crypto.randomUUID o el portapapeles) estan bloqueadas.\n");
+            } catch (Exception e) {
+                sb.append("\n(No se pudo leer la pagina: abre primero una pagina web.)\n");
+            }
+            sb.append("\nErrores de la pagina:\n");
+            if (consoleLog.isEmpty()) sb.append("Ninguno registrado (recarga la pagina y vuelve a abrir este diagnostico).");
+            else synchronized (consoleLog) { for (String e : consoleLog) sb.append("\u2022 ").append(e).append("\n"); }
+            new AlertDialog.Builder(this).setTitle("Diagnostico").setMessage(sb.toString())
+                    .setPositiveButton("Cerrar", null)
+                    .setNeutralButton("Recargar", (d, w2) -> web.reload()).show();
+        });
     }
 
     private void toggleBars() {
