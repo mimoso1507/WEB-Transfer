@@ -740,14 +740,22 @@ public class MainActivity extends Activity {
         input.setText(t == null || t.isEmpty() || ERROR_TITLE.equals(t) ? String.valueOf(Uri.parse(url).getHost()) : t);
         input.setSelectAllOnFocus(true);
         LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
         wrap.setPadding(dp(20), dp(8), dp(20), 0);
+        TextView where = new TextView(this);
+        where.setText(url + "\n\nNombre de la app:");
+        wrap.addView(where);
         wrap.addView(input, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // Si la pagina trae icono se usa ese; si no, se elige un emoji o bandera (o la letra).
+        final String[] icon = {current.icon != null ? AppIcons.favSpec(current.icon) : null};
+        wrap.addView(iconPicker(icon, current.icon));
+        android.widget.ScrollView outer = new android.widget.ScrollView(this);
+        outer.addView(wrap);
         final AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle("CrearApp")
-                .setMessage(url + "\n\nNombre de la app:")
-                .setView(wrap)
+                .setView(outer)
                 .setPositiveButton("Crear", (d, w) -> {
-                    saveShortcut(null, input.getText().toString(), url, false);
+                    saveShortcut(null, input.getText().toString(), url, icon[0], false);
                     toast("App creada. La encuentras en Inicio > Mis accesos directos.");
                     updateCrearApp(web.getUrl());
                 })
@@ -1055,8 +1063,13 @@ public class MainActivity extends Activity {
             h.append("<div class='grid'>");
             for (String[] f : apps) {
                 String name = f[1].isEmpty() ? f[0] : f[1];
-                h.append("<div class='row'><a class='card app' href='").append(esc(f[0])).append("'><div class='ic'>")
-                 .append(esc(name.substring(0, 1).toUpperCase())).append("</div><div class='t'>").append(esc(name))
+                String spec = AppIcons.get(prefs, f[0]);
+                String inner = spec == null ? esc(name.substring(0, 1).toUpperCase())
+                        : AppIcons.isFav(spec) ? "<img src='data:image/png;base64," + spec.substring(4) + "' width='44' height='44' style='margin-top:6px'>"
+                        : esc(spec);
+                String icStyle = spec == null ? "" : " style='background:#fff;border:2px solid #dfe4ee;color:#000'";
+                h.append("<div class='row'><a class='card app' href='").append(esc(f[0])).append("'><div class='ic'").append(icStyle).append(">")
+                 .append(inner).append("</div><div class='t'>").append(esc(name))
                  .append("</div></a><div style='display:flex;flex-direction:column;gap:6px'>")
                  .append("<a class='small' style='margin:0' href='nav://editar-acceso?u=").append(esc(q(f[0]))).append("'>Editar</a>")
                  .append("<a class='small' style='margin:0' href='nav://quitar-acceso?u=").append(esc(q(f[0]))).append("'>Quitar</a></div></div>");
@@ -1301,6 +1314,7 @@ public class MainActivity extends Activity {
             case "editar-acceso": editShortcut(u.getQueryParameter("u")); break;
             case "quitar-acceso":
                 removeEntry("accesos", u.getQueryParameter("u"));
+                AppIcons.set(prefs, u.getQueryParameter("u"), null);
                 showHome();
                 break;
             case "borrar-recientes":
@@ -1402,8 +1416,16 @@ public class MainActivity extends Activity {
         android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
         p.setColor(Color.parseColor("#1E5BD8"));
         c.drawRoundRect(new android.graphics.RectF(0, 0, size, size), 40, 40, p);
-        Bitmap icon = web.getUrl() != null && display(web.getUrl()).equals(url) ? current.icon : null;
-        if (icon != null) {
+        String spec = AppIcons.get(prefs, url);
+        Bitmap icon = AppIcons.isFav(spec) ? AppIcons.favBitmap(spec) : null;
+        if (spec != null && !AppIcons.isFav(spec)) {
+            p.setColor(Color.WHITE);
+            c.drawRoundRect(new android.graphics.RectF(8, 8, size - 8, size - 8), 34, 34, p);
+            p.setTextSize(112);
+            p.setTextAlign(android.graphics.Paint.Align.CENTER);
+            p.setColor(Color.BLACK);
+            c.drawText(spec, size / 2f, size / 2f + 38, p);
+        } else if (icon != null) {
             p.setColor(Color.WHITE);
             c.drawRoundRect(new android.graphics.RectF(16, 16, size - 16, size - 16), 28, 28, p);
             c.drawBitmap(Bitmap.createScaledBitmap(icon, size - 56, size - 56, true), 28, 28, null);
@@ -1424,6 +1446,67 @@ public class MainActivity extends Activity {
         String t = web.getTitle();
         String url = display(web.getUrl());
         shortcutDialog(null, t == null || t.isEmpty() ? Uri.parse(url).getHost() : t, url);
+    }
+
+    /**
+     * Selector de icono para una app: el icono de la pagina (si lo trae), una letra, o un emoji / bandera.
+     * holder[0] guarda la eleccion: null = letra, "fav:..." = icono de la pagina, otro = emoji.
+     */
+    private View iconPicker(final String[] holder, final Bitmap pageIcon) {
+        final LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        final TextView sel = new TextView(this);
+        sel.setTextSize(18);
+        sel.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        sel.setPadding(0, dp(10), 0, dp(4));
+        final Runnable show = () -> {
+            String h = holder[0];
+            sel.setText("Icono: " + (h == null ? "letra" : AppIcons.isFav(h) ? "el de la pagina" : h));
+        };
+        show.run();
+        box.addView(sel);
+
+        final LinearLayout opts = new LinearLayout(this);
+        opts.setOrientation(LinearLayout.HORIZONTAL);
+        if (pageIcon != null) {
+            final String fav = AppIcons.favSpec(pageIcon);
+            if (fav != null) {
+                Button b = button("Icono de la pagina", v -> { holder[0] = fav; show.run(); });
+                b.setTextSize(15);
+                opts.addView(b);
+            }
+        }
+        Button letter = button("Letra", v -> { holder[0] = null; show.run(); });
+        letter.setTextSize(15);
+        opts.addView(letter);
+        HorizontalScrollView os = new HorizontalScrollView(this);
+        os.setHorizontalScrollBarEnabled(false);
+        os.addView(opts);
+        box.addView(os);
+
+        android.widget.GridLayout grid = new android.widget.GridLayout(this);
+        grid.setColumnCount(6);
+        java.util.List<String> all = new ArrayList<>(java.util.Arrays.asList(AppIcons.EMOJIS));
+        for (String cc : AppIcons.FLAG_CODES) all.add(AppIcons.flag(cc));
+        for (final String e : all) {
+            TextView t = new TextView(this);
+            t.setText(e);
+            t.setTextSize(26);
+            t.setGravity(Gravity.CENTER);
+            t.setFocusable(true);
+            t.setClickable(true);
+            t.setBackgroundResource(R.drawable.btn_bg);
+            t.setOnClickListener(v -> { holder[0] = e; show.run(); });
+            android.widget.GridLayout.LayoutParams lp = new android.widget.GridLayout.LayoutParams();
+            lp.width = dp(46);
+            lp.height = dp(46);
+            lp.setMargins(dp(2), dp(2), dp(2), dp(2));
+            grid.addView(t, lp);
+        }
+        android.widget.ScrollView gs = new android.widget.ScrollView(this);
+        gs.addView(grid);
+        box.addView(gs, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(170)));
+        return box;
     }
 
     /**
@@ -1448,20 +1531,26 @@ public class MainActivity extends Activity {
         wrap.setPadding(dp(20), dp(8), dp(20), 0);
         wrap.addView(nameIn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         wrap.addView(urlIn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        final String[] icon = {oldUrl != null ? AppIcons.get(prefs, oldUrl) : null};
+        Bitmap here = current != null && web.getUrl() != null && display(web.getUrl()).equals(url) ? current.icon : null;
+        if (icon[0] == null && oldUrl == null && here != null) icon[0] = AppIcons.favSpec(here);
+        wrap.addView(iconPicker(icon, here));
+        android.widget.ScrollView outer = new android.widget.ScrollView(this);
+        outer.addView(wrap);
         AlertDialog.Builder b = new AlertDialog.Builder(this)
                 .setTitle(oldUrl == null ? "Nuevo acceso directo" : "Editar acceso directo")
-                .setView(wrap)
-                .setPositiveButton("Guardar", (d, w) -> saveShortcut(oldUrl, nameIn.getText().toString(), urlIn.getText().toString(), false))
+                .setView(outer)
+                .setPositiveButton("Guardar", (d, w) -> saveShortcut(oldUrl, nameIn.getText().toString(), urlIn.getText().toString(), icon[0], false))
                 .setNegativeButton("Cancelar", null);
         if (Build.VERSION.SDK_INT >= 26) {
             b.setNeutralButton("Guardar y fijar en el menu de apps",
-                    (d, w) -> saveShortcut(oldUrl, nameIn.getText().toString(), urlIn.getText().toString(), true));
+                    (d, w) -> saveShortcut(oldUrl, nameIn.getText().toString(), urlIn.getText().toString(), icon[0], true));
         }
         b.show();
         nameIn.requestFocus();
     }
 
-    private void saveShortcut(String oldUrl, String rawName, String rawUrl, boolean pin) {
+    private void saveShortcut(String oldUrl, String rawName, String rawUrl, String icon, boolean pin) {
         String text = rawUrl.trim();
         if (text.isEmpty()) { toast("Escribe la direccion de la pagina."); return; }
         String url = toUrl(text);
@@ -1476,6 +1565,8 @@ public class MainActivity extends Activity {
         }
         apps.add(at >= 0 && at <= apps.size() ? at : apps.size(), new String[]{url, name});
         save("accesos", apps);
+        if (oldUrl != null && !oldUrl.equals(url)) AppIcons.set(prefs, oldUrl, null);
+        AppIcons.set(prefs, url, icon);
         toast("Acceso directo guardado");
         if (pin) pinShortcut(url, name);
         if (current.page.equals("inicio")) showHome();

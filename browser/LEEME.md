@@ -72,6 +72,8 @@ Al abrir cualquier página (IP local o enlace externo) aparece en la barra el bo
 Lo tocas, confirmas el nombre y la página queda como app dentro del navegador, en
 **Inicio > Mis accesos directos** y en la pantalla principal de la app. Si ya existe muestra
 **✓ App creada** y permite editarla.
+Cada app lleva un **icono**: si la página trae el suyo se copia automáticamente; si no (o si prefieres otro)
+lo eliges entre emojis y banderas, o dejas la letra. Se puede cambiar después con **Editar**.
 
 ## Accesos directos
 

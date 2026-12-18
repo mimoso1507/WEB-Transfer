@@ -103,14 +103,26 @@ public class StartActivity extends Activity {
             tile.setFocusable(true);
             tile.setClickable(true);
             tile.setPadding(dp(12), dp(10), dp(12), dp(10));
-            TextView ic = new TextView(this);
-            ic.setText(name.substring(0, 1).toUpperCase());
-            ic.setTextSize(26);
-            ic.setTypeface(Typeface.DEFAULT_BOLD);
-            ic.setTextColor(Color.WHITE);
-            ic.setGravity(Gravity.CENTER);
-            ic.setBackgroundColor(Color.parseColor("#1E5BD8"));
-            tile.addView(ic, new LinearLayout.LayoutParams(dp(48), dp(48)));
+            String spec = getSharedPreferences("navegador", MODE_PRIVATE).getString("icono:" + f[0], "");
+            View icon;
+            if (spec.startsWith("fav:") && AppIcons.favBitmap(spec) != null) {
+                android.widget.ImageView iv = new android.widget.ImageView(this);
+                iv.setImageBitmap(AppIcons.favBitmap(spec));
+                iv.setBackgroundColor(Color.WHITE);
+                iv.setPadding(dp(4), dp(4), dp(4), dp(4));
+                icon = iv;
+            } else {
+                TextView ic = new TextView(this);
+                boolean emoji = !spec.isEmpty() && !spec.startsWith("fav:");
+                ic.setText(emoji ? spec : name.substring(0, 1).toUpperCase());
+                ic.setTextSize(26);
+                ic.setTypeface(Typeface.DEFAULT_BOLD);
+                ic.setTextColor(emoji ? Color.BLACK : Color.WHITE);
+                ic.setGravity(Gravity.CENTER);
+                ic.setBackgroundColor(emoji ? Color.WHITE : Color.parseColor("#1E5BD8"));
+                icon = ic;
+            }
+            tile.addView(icon, new LinearLayout.LayoutParams(dp(48), dp(48)));
             TextView n = new TextView(this);
             n.setText(name);
             n.setTextSize(14);
