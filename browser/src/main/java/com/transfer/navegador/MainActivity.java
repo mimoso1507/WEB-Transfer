@@ -86,7 +86,7 @@ public class MainActivity extends Activity {
     private WebView web; // WebView de la pestana actual
 
     private EditText address;
-    private Button favButton, dlButton, dlBar;
+    private Button favButton, dlButton, dlBar, crearApp;
     private ProgressBar progress;
     private FrameLayout root, fullscreen, holder;
     private LinearLayout topArea, tabStrip, findBar;
@@ -225,6 +225,12 @@ public class MainActivity extends Activity {
         write.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(48)));
         ((LinearLayout.LayoutParams) write.getLayoutParams()).setMargins(dp(6), 0, dp(6), 0);
         bar.addView(write);
+        crearApp = button("\uFF0B CrearApp", v -> crearApp());
+        primary(crearApp);
+        crearApp.setTextSize(17);
+        crearApp.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        crearApp.setVisibility(View.GONE);
+        bar.addView(crearApp);
         favButton = button("☆", v -> toggleFavorite());
         bar.addView(favButton);
         dlButton = button("⬇", v -> showDownloads());
@@ -707,6 +713,53 @@ public class MainActivity extends Activity {
     private void showAddress(String url) {
         address.setText(display(url));
         favButton.setText(url != null && isFavorite(display(url)) ? "★" : "☆");
+        updateCrearApp(url);
+    }
+
+    /** "CrearApp" aparece en cualquier pagina http/https (IP local o externa); si ya existe, muestra que esta creada. */
+    private void updateCrearApp(String url) {
+        boolean page = url != null && (url.startsWith("http://") || url.startsWith("https://"));
+        crearApp.setVisibility(page ? View.VISIBLE : View.GONE);
+        if (page) crearApp.setText(appExists(display(url)) ? "\u2713 App creada" : "\uFF0B CrearApp");
+    }
+
+    private boolean appExists(String url) {
+        for (String[] f : load("accesos")) if (f[0].equals(url)) return true;
+        return false;
+    }
+
+    /** Crea una app (acceso directo) de la pagina abierta, dentro del navegador: queda en Inicio > Mis accesos directos. */
+    private void crearApp() {
+        if (isHome() || web.getUrl() == null) { toast("Abre una pagina para crear su app."); return; }
+        final String url = display(web.getUrl());
+        if (appExists(url)) { editShortcut(url); return; }
+        String t = web.getTitle();
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setTextSize(18);
+        input.setText(t == null || t.isEmpty() || ERROR_TITLE.equals(t) ? String.valueOf(Uri.parse(url).getHost()) : t);
+        input.setSelectAllOnFocus(true);
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setPadding(dp(20), dp(8), dp(20), 0);
+        wrap.addView(input, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        final AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("CrearApp")
+                .setMessage(url + "\n\nNombre de la app:")
+                .setView(wrap)
+                .setPositiveButton("Crear", (d, w) -> {
+                    saveShortcut(null, input.getText().toString(), url, false);
+                    toast("App creada. La encuentras en Inicio > Mis accesos directos.");
+                    updateCrearApp(web.getUrl());
+                })
+                .setNegativeButton("Cancelar", null)
+                .create();
+        input.setOnEditorActionListener((v, a, e) -> {
+            dlg.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            return true;
+        });
+        dlg.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        dlg.show();
+        input.requestFocus();
     }
 
     private WifiManager.MulticastLock multicastLock() {
@@ -1046,6 +1099,7 @@ public class MainActivity extends Activity {
         web.loadDataWithBaseURL(base, html, "text/html", "utf-8", base);
         address.setText("");
         favButton.setText("☆");
+        updateCrearApp(null);
         rebuildTabs();
     }
 

@@ -66,6 +66,13 @@ Menú (⋮) > **Diagnóstico de la página**: muestra la versión del WebView (e
 páginas), qué funciones modernas tiene y los errores de JavaScript de la página. Si el WebView es viejo,
 actualiza "Android System WebView" o Chrome desde la tienda de apps.
 
+## CrearApp
+
+Al abrir cualquier página (IP local o enlace externo) aparece en la barra el botón azul **＋ CrearApp**.
+Lo tocas, confirmas el nombre y la página queda como app dentro del navegador, en
+**Inicio > Mis accesos directos** y en la pantalla principal de la app. Si ya existe muestra
+**✓ App creada** y permite editarla.
+
 ## Accesos directos
 
 Tú eliges las páginas: Menú (⋮) > **Nuevo acceso directo** (escribes nombre y dirección) o
