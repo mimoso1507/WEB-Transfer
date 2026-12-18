@@ -47,6 +47,8 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Servidor local para transferir archivos por Wi-Fi" />
         </service>
+        <activity android:name=".LinksActivity" android:exported="false"
+            android:label="Links" />
         <activity android:name=".FilesActivity" android:exported="false"
             android:label="Archivos"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode" />

@@ -66,6 +66,12 @@ Menú (⋮) > **Diagnóstico de la página**: muestra la versión del WebView (e
 páginas), qué funciones modernas tiene y los errores de JavaScript de la página. Si el WebView es viejo,
 actualiza "Android System WebView" o Chrome desde la tienda de apps.
 
+## Links
+
+Cuarta opción de la pantalla inicial: muestra **todas las apps/accesos que creaste** con iconos grandes,
+repartidos para ocupar toda la pantalla (más links = cuadros más pequeños, siempre llenando el espacio).
+Tocas uno y se abre en el navegador.
+
 ## CrearApp
 
 Al abrir cualquier página (IP local o enlace externo) aparece en la barra el botón azul **＋ CrearApp**.

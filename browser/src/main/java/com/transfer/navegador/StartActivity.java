@@ -48,7 +48,8 @@ public class StartActivity extends Activity {
         View web = card("🌐", "Navegador", "Abrir apps de tu red y páginas web", MainActivity.class);
         View files = card("\uD83D\uDCC2", "Archivos", "Ver, copiar, borrar, instalar apps y reproducir", FilesActivity.class);
         View transfer = card("\uD83D\uDD04", "Transfer", "Compartir archivos con otros equipos por Wi-Fi", TransferActivity.class);
-        for (View v : new View[]{web, files, transfer}) {
+        View links = card("\uD83D\uDD17", "Links", "Todos tus accesos directos con iconos grandes", LinksActivity.class);
+        for (View v : new View[]{web, files, transfer, links}) {
             LinearLayout.LayoutParams clp = wide ? new LinearLayout.LayoutParams(0, dp(220), 1)
                     : new LinearLayout.LayoutParams(dp(280), dp(150));
             clp.setMargins(dp(10), dp(10), dp(10), dp(10));
@@ -68,7 +69,11 @@ public class StartActivity extends Activity {
         LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         vlp.topMargin = dp(12);
         page.addView(ver, vlp);
-        setContentView(page);
+        android.widget.ScrollView sv = new android.widget.ScrollView(this);
+        sv.setFillViewport(true);
+        sv.setBackgroundColor(Color.parseColor("#F4F6FA"));
+        sv.addView(page, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        setContentView(sv);
         web.requestFocus();
     }
 

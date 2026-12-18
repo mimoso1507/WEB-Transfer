@@ -2,7 +2,13 @@ package com.transfer.navegador;
 
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
+import android.content.Context;
 import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.ImageView;
+import android.widget.TextView;
 import android.util.Base64;
 
 import java.io.ByteArrayOutputStream;
@@ -56,5 +62,29 @@ final class AppIcons {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /** Vista cuadrada del icono de una app: icono de la pagina, emoji/bandera, o la letra inicial sobre azul. */
+    static View iconView(Context c, SharedPreferences p, String url, String name, int px) {
+        String spec = get(p, url);
+        Bitmap bmp = isFav(spec) ? favBitmap(spec) : null;
+        if (bmp != null) {
+            ImageView iv = new ImageView(c);
+            iv.setImageBitmap(bmp);
+            iv.setBackgroundColor(Color.WHITE);
+            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            iv.setPadding(px / 12, px / 12, px / 12, px / 12);
+            return iv;
+        }
+        boolean emoji = spec != null && !isFav(spec);
+        TextView t = new TextView(c);
+        t.setText(emoji ? spec : (name.isEmpty() ? "?" : name.substring(0, 1).toUpperCase()));
+        t.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, px * 0.62f);
+        t.setTextColor(emoji ? Color.BLACK : Color.WHITE);
+        t.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        t.setGravity(Gravity.CENTER);
+        t.setIncludeFontPadding(false);
+        t.setBackgroundColor(emoji ? Color.WHITE : Color.parseColor("#1E5BD8"));
+        return t;
     }
 }
